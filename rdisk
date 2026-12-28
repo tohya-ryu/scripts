@@ -1,7 +1,8 @@
 #!/usr/bin/ruby
 require 'optparse'
+require 'json'
 
-VERSION = "3.2.1"
+VERSION = "3.3.0"
 
 # ignore these block devices entirely
 IGNO_DEV = [ "sda" ]
@@ -92,104 +93,35 @@ BEGIN {
     private
 
     def gather_devices
-      curr_dev = nil
-      dev_skip = false
-      positions = Array.new
-      blkdevs = Array.new
-      str = `lsblk -f`
-      i = 0
-      k = 0
-      str.each_line do |l|
-        if i == 0
-          j = 0
-          b = -1
-          e = -1
-          l.each_char do |c|
-            if c == " "
-              if l[j+1] != " "
-                e = j
+      str = `lsblk -fJ`
+      data = JSON.parse(str)
+      data['blockdevices'].each do |blkdev|
+        if (@gather_all || ARGV.include?(blkdev['name'])) &&
+            !IGNO_DEV.include?(blkdev['name'])
+          puts "Parsing block device #{blkdev['name']}" if @options[:verbose]
+          curr_dev = BlockDevice.new(self, blkdev['name'])
+          @block_devices.push(curr_dev)
+          if blkdev.has_key?('children')
+            blkdev['children'].each do |part|
+              h = {
+                name: part['name'],
+                type: part['fstype'],
+                label: part['label'],
+                uuid: part['uuid'],
+                mnt: part['mountpoints']&.compact&.first
+              }
+              if IGNO_PART.include?(h[:uuid])
+                puts "Skipping partition  #{h[:name]}" if @options[:verbose]
               else
-                e = -1
-              end
-            else
-              b = j if b == -1 # set beginning
-              e = -1
-              if l.length == j+1
-                e = j
-              end
-            end
-            if b != -1 && e != -1
-              e -= 1
-              if str.length == j+1
-                positions.push b..-1
-              else
-                positions.push b..e
-              end
-              b = -1
-            end
-            j += 1
-          end
-        end
-        i += 1
-        next if i == 1 # no need to process line[0]
-        h = Hash.new
-        h[:name] = l[positions[0]].strip
-        h[:type] = l[positions[1]].strip
-        h[:label] = l[positions[3]].strip
-        h[:uuid] = l[positions[4]].strip
-        #h[:avail] = l[positions[5]].strip
-        #h[:use] = l[positions[6]].strip
-        h[:mnt] = l[positions[7]].strip
-
-        next if h[:name].include?("loop")
-
-=begin DEV_DEBUG
-        if @options[:verbose]
-          puts "Read line:"
-          puts "#{h[:name]} - #{h[:type]} - #{h[:label]} - #{h[:uuid]} - #{h[:mnt]}"
-        end
-=end
-
-        if h[:name].match? /\Asd[a-z]\z/
-          if (@gather_all || ARGV.include?(h[:name])) && 
-            !IGNO_DEV.include?(h[:name])
-
-            dev_skip = false
-            dev_found = false
-            @block_devices.each do |b|
-              if b.name == h[:name]
-                curr_dev = b
-                dev_found = true
-                break
-              end
-            end
-            unless dev_found
-              curr_dev = BlockDevice.new(self, h[:name])
-              @block_devices.push(curr_dev)
-            end
-          else
-            puts "Skipping Block Device #{h[:name]}" if @options[:verbose]
-            dev_skip = true
-          end
-        else
-          unless dev_skip
-            if IGNO_PART.include?(h[:uuid])
-              if @options[:verbose]
-                puts "Skipping Partition #{h[:name][2..-1]}"
-              end
-            else
-              part_found = false
-              curr_dev.partitions.each do |p|
-                if p.uuid == h[:uuid]
-                  part_found = true
-                  break
-                end
-              end
-              unless part_found
                 curr_dev.add_partition(Partition.new(curr_dev, h))
               end
+
             end
+          else
+            puts "No partitions found for current device" if @options[:verbose]
           end
+        else
+          puts "Skipping block device #{blkdev['name']}" if @options[:verbose]
         end
       end
     end
@@ -476,14 +408,14 @@ BEGIN {
           @mount_point = STAT[@uuid]
         else
           i = 0
-          while Dir.exist?("/mnt/auto#{i}") do
+          while Dir.exist?("/media/#{ENV['USER']}/auto#{i}") do
             i += 1
           end
-          @mount_point = "/mnt/auto#{i}"
+          @mount_point = "/mnt/#{ENV['USER']}/auto#{i}"
         end
         puts "> #{@mount_point}" if @blkdev.state.options[:verbose]
         unless Dir.exist?(@mount_point)
-          cmd = "sudo mkdir #{@mount_point}"
+          cmd = "sudo mkdir -p #{@mount_point}"
           puts cmd if @blkdev.state.options[:verbose]
           if system(cmd)
             if @blkdev.state.options[:verbose]
