@@ -2,7 +2,7 @@
 require 'optparse'
 require 'json'
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 
 # ignore these block devices entirely
 IGNO_DEV = [ "sda" ]
@@ -207,7 +207,7 @@ BEGIN {
 
     def initialize(blkdev, data)
       @blkdev = blkdev
-      @name = data[:name][2..-1]
+      @name = data[:name]
       @label = data[:label]
       @type = data[:type]
       @uuid = data[:uuid]
@@ -259,7 +259,7 @@ BEGIN {
           exit
         end
       else
-        @mounted = !@mount_point.empty?
+        @mounted = !@mount_point.nil?
         set_mount_point
       end
     end
@@ -402,7 +402,7 @@ BEGIN {
     end
 
     def set_mount_point
-      if @mount_point.empty?
+      if @mount_point.nil?
         puts "Set mount point for #{@name}" if @blkdev.state.options[:verbose]
         if STAT.has_key?(@uuid)
           @mount_point = STAT[@uuid]
@@ -411,7 +411,7 @@ BEGIN {
           while Dir.exist?("/media/#{ENV['USER']}/auto#{i}") do
             i += 1
           end
-          @mount_point = "/mnt/#{ENV['USER']}/auto#{i}"
+          @mount_point = "/media/#{ENV['USER']}/auto#{i}"
         end
         puts "> #{@mount_point}" if @blkdev.state.options[:verbose]
         unless Dir.exist?(@mount_point)
